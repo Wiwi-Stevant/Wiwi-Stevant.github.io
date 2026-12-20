@@ -1,3 +1,21 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getDatabase, ref, onValue, set } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyC_TaZpFCbyGdVClr1kQezmPVcUNYbLl-0",
+  authDomain: "blocus-c15ff.firebaseapp.com",
+  projectId: "blocus-c15ff",
+  storageBucket: "blocus-c15ff.firebasestorage.app",
+  messagingSenderId: "794757123080",
+  appId: "1:794757123080:web:bb81280ad0398be7f195bd",
+  measurementId: "G-M49E9ZXZ3F",
+  databaseURL: "https://blocus-c15ff-default-rtdb.firebaseio.com/"
+};
+
+const firebaseApp = initializeApp(firebaseConfig);
+const database = getDatabase(firebaseApp);
+const stateRef = ref(database, "blocus/state");
+
 const STORAGE_KEY = 'blocus-state-v1';
 const seedExams = [
   { id:'e1', name:'Admin — théorie', date:'2027-01-04', type:'Théorie', difficulty:2, workMinutes:600, completedMinutes:0 },
@@ -14,6 +32,30 @@ let state = loadState();
 let calendarCursor = new Date(2027,0,1);
 let selectedDate = null;
 let selectedBinderCourse = null;
+let resolveFirebaseReady;
+const firebaseReady = new Promise(resolve=>resolveFirebaseReady=resolve);
+let firebaseReadyResolved=false;
+let appBootstrapped=false;
+
+onValue(stateRef, snapshot=>{
+  const remoteState=snapshot.val();
+  if(remoteState){
+    state=normalizeLoadedState(remoteState);
+  }else{
+    set(stateRef, defaultState).catch(()=>{});
+  }
+  if(!firebaseReadyResolved){
+    firebaseReadyResolved=true;
+    resolveFirebaseReady();
+  }
+  if(appBootstrapped){
+    renderDashboard();
+    renderCalendar();
+    renderCourses();
+    renderBinder();
+    renderQuizzes();
+  }
+});
 
 function normalizeLoadedState(stored) {
   const loaded={...defaultState,...stored,exams:stored.exams?.length?stored.exams:defaultState.exams};
@@ -73,6 +115,7 @@ async function persistStateDatabase() {
 function saveState() {
   try { localStorage.setItem(STORAGE_KEY,JSON.stringify(state)); } catch {}
   persistStateDatabase();
+  set(stateRef, state).catch(()=>{});
 }
 function uid(prefix) { return prefix + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,6); }
 function dateKey(date) { return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`; }
@@ -327,68 +370,6 @@ function openIndexedDB() { return new Promise((resolve,reject)=>{const req=index
 async function putFile(id,file){const db=await openIndexedDB();return new Promise((resolve,reject)=>{const tx=db.transaction('files','readwrite');tx.objectStore('files').put(file,id);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});}
 async function getFile(id){const db=await openIndexedDB();return new Promise((resolve,reject)=>{const tx=db.transaction('files','readonly');const req=tx.objectStore('files').get(id);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
 
-function arrayBufferToBase64(buffer) {
-  const bytes=new Uint8Array(buffer);
-  let binary='';
-  const chunkSize=0x8000;
-  for(let i=0;i<bytes.length;i+=chunkSize){
-    binary+=String.fromCharCode(...bytes.subarray(i,i+chunkSize));
-  }
-  return btoa(binary);
-}
-
-function base64ToBlob(base64,type) {
-  const binary=atob(base64);
-  const bytes=new Uint8Array(binary.length);
-  for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
-  return new Blob([bytes],{type:type||'application/octet-stream'});
-}
-
-async function exportBackup() {
-  const fileIds=[...new Set((state.syntheses||[]).map(synthesis=>synthesis.fileId).filter(Boolean))];
-  const files=[];
-  for(const id of fileIds){
-    const file=await getFile(id);
-    if(file){
-      files.push({id,name:file.name,type:file.type||'',data:arrayBufferToBase64(await file.arrayBuffer())});
-    }
-  }
-  const backup={format:'blocus-backup',version:1,exportedAt:new Date().toISOString(),state,files};
-  const url=URL.createObjectURL(new Blob([JSON.stringify(backup)],{type:'application/json'}));
-  const link=document.createElement('a');
-  link.href=url;
-  link.download=`blocus-backup-${new Date().toISOString().slice(0,10)}.json`;
-  link.click();
-  URL.revokeObjectURL(url);
-}
-
-async function importBackup(file) {
-  try {
-    const backup=JSON.parse(await file.text());
-    if(backup.format!=='blocus-backup'||!backup.state) throw new Error('Format inconnu');
-    state=normalizeLoadedState(backup.state);
-    for(const savedFile of backup.files||[]){
-      if(!savedFile?.id||typeof savedFile.data!=='string') continue;
-      const blob=base64ToBlob(savedFile.data,savedFile.type);
-      const restoredFile=new File([blob],savedFile.name||'synthese',{type:savedFile.type||blob.type});
-      await putFile(savedFile.id,restoredFile);
-    }
-    saveState();
-    renderDashboard();renderCalendar();renderCourses();renderBinder();renderQuizzes();updateTimer();
-    alert('Sauvegarde importée avec succès.');
-  } catch(error) {
-    alert(`Impossible d’importer cette sauvegarde : ${error.message}`);
-  }
-}
-
-document.getElementById('export-backup').onclick=exportBackup;
-document.getElementById('import-backup').onclick=()=>document.getElementById('import-backup-file').click();
-document.getElementById('import-backup-file').onchange=e=>{
-  const file=e.target.files?.[0];
-  if(file) importBackup(file);
-  e.target.value='';
-};
-
 function renderBinder() {
   if(!selectedBinderCourse || !state.exams.some(exam=>exam.name===selectedBinderCourse)) selectedBinderCourse=state.exams[0]?.name||null;
   const tabs=state.exams.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(exam=>
@@ -468,15 +449,14 @@ document.getElementById('timer-reset').onclick=()=>{clearInterval(timer);timerRu
 document.getElementById('timer-settings').onsubmit=e=>{e.preventDefault();timerCycles=Number(document.getElementById('cycles').value);timerCycle=1;timerMode='Travail';timerInitial=Number(document.getElementById('work-minutes').value)*60;timerRemaining=timerInitial;clearInterval(timer);timerRunning=false;document.getElementById('timer-start').textContent='Démarrer';document.getElementById('timer-status').textContent=`Série appliquée : ${timerCycles} cycle(s), ${document.getElementById('work-minutes').value} min de travail / ${document.getElementById('break-minutes').value} min de pause.`;updateTimer();};
 
 async function bootstrap() {
-  const persisted=await readPersistedState();
-  if(persisted) state=normalizeLoadedState(persisted);
-  saveState();
+  await firebaseReady;
   renderDashboard();
   renderCalendar();
   renderCourses();
   renderBinder();
   renderQuizzes();
   updateTimer();
+  appBootstrapped=true;
 }
 
 bootstrap();
