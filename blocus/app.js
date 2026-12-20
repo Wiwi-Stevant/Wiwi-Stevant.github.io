@@ -15,28 +15,65 @@ let calendarCursor = new Date(2027,0,1);
 let selectedDate = null;
 let selectedBinderCourse = null;
 
+function normalizeLoadedState(stored) {
+  const loaded={...defaultState,...stored,exams:stored.exams?.length?stored.exams:defaultState.exams};
+  loaded.exams.forEach(exam=>{
+    if(exam.id==='e7' || exam.name==='Gestion de projet 2') exam.name='Gestion de données 2';
+  });
+  (loaded.syntheses||[]).forEach(synthesis=>{
+    if(synthesis.course==='Gestion de projet 2') synthesis.course='Gestion de données 2';
+  });
+  (loaded.quizzes||[]).forEach(quiz=>{
+    if(quiz.course==='Gestion de projet 2') quiz.course='Gestion de données 2';
+  });
+  Object.values(loaded.revisions||{}).flat().forEach(revision=>{
+    if(revision.courseName==='Gestion de projet 2') revision.courseName='Gestion de données 2';
+  });
+  return loaded;
+}
+
 function loadState() {
   try {
     const stored=JSON.parse(localStorage.getItem(STORAGE_KEY)||'{}');
-    const loaded={...defaultState,...stored,exams:stored.exams?.length?stored.exams:defaultState.exams};
-    loaded.exams.forEach(exam=>{
-      if(exam.id==='e7' || exam.name==='Gestion de projet 2') exam.name='Gestion de données 2';
-    });
-    (loaded.syntheses||[]).forEach(synthesis=>{
-      if(synthesis.course==='Gestion de projet 2') synthesis.course='Gestion de données 2';
-    });
-    (loaded.quizzes||[]).forEach(quiz=>{
-      if(quiz.course==='Gestion de projet 2') quiz.course='Gestion de données 2';
-    });
-    Object.values(loaded.revisions||{}).flat().forEach(revision=>{
-      if(revision.courseName==='Gestion de projet 2') revision.courseName='Gestion de données 2';
-    });
+    const loaded=normalizeLoadedState(stored);
     localStorage.setItem(STORAGE_KEY,JSON.stringify(loaded));
     return loaded;
   }
   catch { return structuredClone(defaultState); }
 }
-function saveState() { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+function openStateDatabase() {
+  return new Promise((resolve,reject)=>{
+    const request=indexedDB.open('blocus-persistence',1);
+    request.onupgradeneeded=()=>request.result.createObjectStore('state');
+    request.onsuccess=()=>resolve(request.result);
+    request.onerror=()=>reject(request.error);
+  });
+}
+async function readPersistedState() {
+  try {
+    const db=await openStateDatabase();
+    return await new Promise((resolve,reject)=>{
+      const request=db.transaction('state','readonly').objectStore('state').get(STORAGE_KEY);
+      request.onsuccess=()=>resolve(request.result||null);
+      request.onerror=()=>reject(request.error);
+    });
+  } catch { return null; }
+}
+async function persistStateDatabase() {
+  try {
+    const db=await openStateDatabase();
+    await new Promise((resolve,reject)=>{
+      const transaction=db.transaction('state','readwrite');
+      transaction.objectStore('state').put(state,STORAGE_KEY);
+      transaction.oncomplete=()=>resolve();
+      transaction.onerror=()=>reject(transaction.error);
+    });
+  } catch {}
+}
+function saveState() {
+  try { localStorage.setItem(STORAGE_KEY,JSON.stringify(state)); } catch {}
+  persistStateDatabase();
+}
 function uid(prefix) { return prefix + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,6); }
 function dateKey(date) { return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`; }
 function parseDate(key) { const [y,m,d]=key.split('-').map(Number); return new Date(y,m-1,d); }
@@ -368,4 +405,16 @@ document.getElementById('timer-start').onclick=()=>{
 document.getElementById('timer-reset').onclick=()=>{clearInterval(timer);timerRunning=false;timerMode='Travail';timerCycle=1;timerInitial=Number(document.getElementById('work-minutes').value)*60;timerRemaining=timerInitial;document.getElementById('timer-start').textContent='Démarrer';updateTimer();};
 document.getElementById('timer-settings').onsubmit=e=>{e.preventDefault();timerCycles=Number(document.getElementById('cycles').value);timerCycle=1;timerMode='Travail';timerInitial=Number(document.getElementById('work-minutes').value)*60;timerRemaining=timerInitial;clearInterval(timer);timerRunning=false;document.getElementById('timer-start').textContent='Démarrer';document.getElementById('timer-status').textContent=`Série appliquée : ${timerCycles} cycle(s), ${document.getElementById('work-minutes').value} min de travail / ${document.getElementById('break-minutes').value} min de pause.`;updateTimer();};
 
-renderDashboard();renderCalendar();renderCourses();renderBinder();renderQuizzes();updateTimer();
+async function bootstrap() {
+  const persisted=await readPersistedState();
+  if(persisted) state=normalizeLoadedState(persisted);
+  saveState();
+  renderDashboard();
+  renderCalendar();
+  renderCourses();
+  renderBinder();
+  renderQuizzes();
+  updateTimer();
+}
+
+bootstrap();
