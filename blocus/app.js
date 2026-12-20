@@ -327,6 +327,68 @@ function openIndexedDB() { return new Promise((resolve,reject)=>{const req=index
 async function putFile(id,file){const db=await openIndexedDB();return new Promise((resolve,reject)=>{const tx=db.transaction('files','readwrite');tx.objectStore('files').put(file,id);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});}
 async function getFile(id){const db=await openIndexedDB();return new Promise((resolve,reject)=>{const tx=db.transaction('files','readonly');const req=tx.objectStore('files').get(id);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
 
+function arrayBufferToBase64(buffer) {
+  const bytes=new Uint8Array(buffer);
+  let binary='';
+  const chunkSize=0x8000;
+  for(let i=0;i<bytes.length;i+=chunkSize){
+    binary+=String.fromCharCode(...bytes.subarray(i,i+chunkSize));
+  }
+  return btoa(binary);
+}
+
+function base64ToBlob(base64,type) {
+  const binary=atob(base64);
+  const bytes=new Uint8Array(binary.length);
+  for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
+  return new Blob([bytes],{type:type||'application/octet-stream'});
+}
+
+async function exportBackup() {
+  const fileIds=[...new Set((state.syntheses||[]).map(synthesis=>synthesis.fileId).filter(Boolean))];
+  const files=[];
+  for(const id of fileIds){
+    const file=await getFile(id);
+    if(file){
+      files.push({id,name:file.name,type:file.type||'',data:arrayBufferToBase64(await file.arrayBuffer())});
+    }
+  }
+  const backup={format:'blocus-backup',version:1,exportedAt:new Date().toISOString(),state,files};
+  const url=URL.createObjectURL(new Blob([JSON.stringify(backup)],{type:'application/json'}));
+  const link=document.createElement('a');
+  link.href=url;
+  link.download=`blocus-backup-${new Date().toISOString().slice(0,10)}.json`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+async function importBackup(file) {
+  try {
+    const backup=JSON.parse(await file.text());
+    if(backup.format!=='blocus-backup'||!backup.state) throw new Error('Format inconnu');
+    state=normalizeLoadedState(backup.state);
+    for(const savedFile of backup.files||[]){
+      if(!savedFile?.id||typeof savedFile.data!=='string') continue;
+      const blob=base64ToBlob(savedFile.data,savedFile.type);
+      const restoredFile=new File([blob],savedFile.name||'synthese',{type:savedFile.type||blob.type});
+      await putFile(savedFile.id,restoredFile);
+    }
+    saveState();
+    renderDashboard();renderCalendar();renderCourses();renderBinder();renderQuizzes();updateTimer();
+    alert('Sauvegarde importée avec succès.');
+  } catch(error) {
+    alert(`Impossible d’importer cette sauvegarde : ${error.message}`);
+  }
+}
+
+document.getElementById('export-backup').onclick=exportBackup;
+document.getElementById('import-backup').onclick=()=>document.getElementById('import-backup-file').click();
+document.getElementById('import-backup-file').onchange=e=>{
+  const file=e.target.files?.[0];
+  if(file) importBackup(file);
+  e.target.value='';
+};
+
 function renderBinder() {
   if(!selectedBinderCourse || !state.exams.some(exam=>exam.name===selectedBinderCourse)) selectedBinderCourse=state.exams[0]?.name||null;
   const tabs=state.exams.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(exam=>

@@ -27,7 +27,14 @@
         <p class="eyebrow">Session d'examens</p>
         <h1 id="page-title">Tableau de bord</h1>
       </div>
-      <div id="today" class="today"></div>
+      <div class="topbar-actions">
+        <div id="today" class="today"></div>
+        <div class="backup-actions">
+          <button type="button" id="export-backup">Exporter</button>
+          <button type="button" id="import-backup">Importer</button>
+          <input type="file" id="import-backup-file" accept=".json,application/json" hidden>
+        </div>
+      </div>
     </header>
 
     <section id="dashboard" class="view active">
