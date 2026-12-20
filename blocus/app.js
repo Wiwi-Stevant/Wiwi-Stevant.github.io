@@ -1,0 +1,371 @@
+const STORAGE_KEY = 'blocus-state-v1';
+const seedExams = [
+  { id:'e1', name:'Admin — théorie', date:'2027-01-04', type:'Théorie', difficulty:2, workMinutes:600, completedMinutes:0 },
+  { id:'e2', name:'Sécurité — pratique', date:'2027-01-06', type:'Pratique', difficulty:2, workMinutes:600, completedMinutes:0 },
+  { id:'e3', name:'Signaux 3 — théorie', date:'2027-01-07', type:'Théorie', difficulty:3, workMinutes:800, completedMinutes:0 },
+  { id:'e4', name:'Admin — oral + pratique', date:'2027-01-11', type:'Oral + pratique', difficulty:5, workMinutes:1200, completedMinutes:0 },
+  { id:'e5', name:'Gestion de projet avancée', date:'2027-01-12', type:'Examen', difficulty:3, workMinutes:800, completedMinutes:0 },
+  { id:'e6', name:'Signaux — oral', date:'2027-01-13', type:'Oral', difficulty:4, workMinutes:1000, completedMinutes:0 },
+  { id:'e7', name:'Gestion de données 2', date:'2027-01-18', type:'Examen', difficulty:1, workMinutes:400, completedMinutes:0 },
+  { id:'e8', name:'Droit', date:'2027-01-19', type:'Examen', difficulty:1, workMinutes:400, completedMinutes:0 }
+];
+const defaultState = { exams:seedExams, availability:{}, activities:{}, revisions:{}, syntheses:[], quizzes:[] };
+let state = loadState();
+let calendarCursor = new Date(2027,0,1);
+let selectedDate = null;
+let selectedBinderCourse = null;
+
+function loadState() {
+  try {
+    const stored=JSON.parse(localStorage.getItem(STORAGE_KEY)||'{}');
+    const loaded={...defaultState,...stored,exams:stored.exams?.length?stored.exams:defaultState.exams};
+    loaded.exams.forEach(exam=>{
+      if(exam.id==='e7' || exam.name==='Gestion de projet 2') exam.name='Gestion de données 2';
+    });
+    (loaded.syntheses||[]).forEach(synthesis=>{
+      if(synthesis.course==='Gestion de projet 2') synthesis.course='Gestion de données 2';
+    });
+    (loaded.quizzes||[]).forEach(quiz=>{
+      if(quiz.course==='Gestion de projet 2') quiz.course='Gestion de données 2';
+    });
+    Object.values(loaded.revisions||{}).flat().forEach(revision=>{
+      if(revision.courseName==='Gestion de projet 2') revision.courseName='Gestion de données 2';
+    });
+    localStorage.setItem(STORAGE_KEY,JSON.stringify(loaded));
+    return loaded;
+  }
+  catch { return structuredClone(defaultState); }
+}
+function saveState() { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); }
+function uid(prefix) { return prefix + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,6); }
+function dateKey(date) { return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`; }
+function parseDate(key) { const [y,m,d]=key.split('-').map(Number); return new Date(y,m-1,d); }
+function formatDate(key, options={day:'numeric',month:'short'}) { return parseDate(key).toLocaleDateString('fr-BE',options); }
+function escapeHtml(value='') { const el=document.createElement('div'); el.textContent=value; return el.innerHTML; }
+function escapeAttr(value='') { return escapeHtml(value).replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
+function minutesLabel(minutes) {
+  if (minutes < 60) return `${minutes} min`;
+  const h=Math.floor(minutes/60), m=minutes%60;
+  return m ? `${h} h ${m} min` : `${h} h`;
+}
+function difficultyStars(n) { return '★'.repeat(n)+'☆'.repeat(5-n); }
+function safeExternalUrl(value) {
+  try {
+    const url=new URL(value);
+    return ['http:','https:'].includes(url.protocol)?url.href:null;
+  } catch { return null; }
+}
+
+function timeToMinutes(time) {
+  if(!time || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return null;
+  const [hours,minutes]=time.split(':').map(Number);
+  return hours*60+minutes;
+}
+
+function occupiedIntervals(dateKey) {
+  const intervals=[];
+  (state.activities[dateKey]||[]).forEach(activity=>{
+    const start=timeToMinutes(activity.start), end=timeToMinutes(activity.end);
+    if(start!==null && end!==null && end>start) intervals.push([start,end]);
+  });
+  (state.revisions[dateKey]||[]).forEach(revision=>{
+    const start=timeToMinutes(revision.start);
+    const duration=Number(revision.minutes)||0;
+    if(start!==null && duration>0) intervals.push([start,Math.min(1440,start+duration)]);
+  });
+  intervals.sort((a,b)=>a[0]-b[0]);
+  const merged=[];
+  let current=null;
+  intervals.forEach(interval=>{
+    if(!current){ current=[interval[0],interval[1]]; return; }
+    if(interval[0]<=current[1]) current[1]=Math.max(current[1],interval[1]);
+    else { merged.push(current); current=[interval[0],interval[1]]; }
+  });
+  if(current) merged.push(current);
+  return merged;
+}
+
+function occupiedMinutes(dateKey) {
+  return occupiedIntervals(dateKey).reduce((sum,[start,end])=>sum+end-start,0);
+}
+
+function calendarTimelineItems(dateKey) {
+  const items=[];
+  (state.activities[dateKey]||[]).forEach(activity=>{
+    const start=timeToMinutes(activity.start), end=timeToMinutes(activity.end);
+    if(start!==null && end!==null && end>start) items.push({start,end,name:activity.name||'Activité',type:'activity'});
+  });
+  (state.revisions[dateKey]||[]).forEach(revision=>{
+    const start=timeToMinutes(revision.start), duration=Number(revision.minutes)||0;
+    if(start!==null && duration>0) items.push({start,end:Math.min(1440,start+duration),name:revision.courseName||'Révision',type:'revision'});
+  });
+  return items;
+}
+
+document.querySelectorAll('.nav-item').forEach(button => button.addEventListener('click', () => {
+  document.querySelectorAll('.nav-item').forEach(item=>item.classList.remove('active'));
+  document.querySelectorAll('.view').forEach(view=>view.classList.remove('active'));
+  button.classList.add('active');
+  document.getElementById(button.dataset.view).classList.add('active');
+  document.getElementById('page-title').textContent=button.textContent;
+}));
+
+document.getElementById('today').textContent=new Date().toLocaleDateString('fr-BE',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+
+function renderDashboard() {
+  const today=new Date(); today.setHours(0,0,0,0);
+  const future=state.exams.filter(e=>parseDate(e.date)>=today).sort((a,b)=>a.date.localeCompare(b.date));
+  const remaining=future.reduce((sum,e)=>sum+Math.max(0,e.workMinutes-e.completedMinutes),0);
+  const planned=Object.values(state.revisions).reduce((sum,a)=>sum+(a||[]).reduce((s,r)=>s+Number(r.minutes||0),0),0);
+  document.getElementById('stats').innerHTML=`
+    <div class="stat">Examens à venir<strong>${future.length}</strong></div>
+    <div class="stat">Travail restant<strong>${minutesLabel(remaining)}</strong></div>
+    <div class="stat">Révisions planifiées<strong>${minutesLabel(planned)}</strong></div>
+    <div class="stat">Synthèses<strong>${state.syntheses.length}</strong></div>`;
+  document.getElementById('exam-list').innerHTML=future.map(e=>{
+    const d=parseDate(e.date), days=Math.ceil((d-today)/86400000);
+    const left=Math.max(0,e.workMinutes-e.completedMinutes);
+    return `<div class="exam-row"><div class="date-chip">${d.getDate()}<small>${d.toLocaleDateString('fr-BE',{month:'short'})}</small></div>
+      <div><strong>${escapeHtml(e.name)}</strong><div class="remaining">${days} jour(s) restant(s) · ${minutesLabel(left)} à faire</div></div>
+      <div class="difficulty" title="Difficulté ${e.difficulty}/5">${difficultyStars(e.difficulty)}</div></div>`;
+  }).join('') || '<p class="empty">Aucun examen à venir.</p>';
+  const sessions=Object.entries(state.revisions).flatMap(([date,items])=>items.map(r=>({...r,date}))).filter(r=>parseDate(r.date)>=today).sort((a,b)=>a.date.localeCompare(b.date)||a.start.localeCompare(b.start)).slice(0,6);
+  document.getElementById('upcoming-sessions').innerHTML=sessions.map(r=>`<div class="session-row"><div class="date-chip">${parseDate(r.date).getDate()}<small>${parseDate(r.date).toLocaleDateString('fr-BE',{month:'short'})}</small></div>
+    <div><strong>${escapeHtml(r.courseName)}</strong><div class="remaining">${r.start} · ${minutesLabel(r.minutes)}</div></div></div>`).join('') || '<p class="empty">Aucune révision planifiée.</p>';
+}
+
+function renderCalendar() {
+  const year=calendarCursor.getFullYear(), month=calendarCursor.getMonth();
+  document.getElementById('calendar-title').textContent=calendarCursor.toLocaleDateString('fr-BE',{month:'long',year:'numeric'});
+  const first=new Date(year,month,1);
+  const start=new Date(year,month,1-(first.getDay()+6)%7);
+  let html='';
+  for(let i=0;i<42;i++){
+    const d=new Date(start); d.setDate(start.getDate()+i);
+    const key=dateKey(d), outside=d.getMonth()!=month;
+    const tags=[];
+    if(state.availability[key]?.length) tags.push('available');
+    if(state.activities[key]?.length) tags.push('activity');
+    if(state.revisions[key]?.length) tags.push('revision');
+    const examsOnDay=state.exams.filter(e=>e.date===key);
+    if(examsOnDay.length) tags.push('exam');
+    const occupied=occupiedMinutes(key);
+    const occupiedBars=calendarTimelineItems(key).map(item=>{
+      const top=item.start/1440*100;
+      const height=(item.end-item.start)/1440*100;
+      return `<span class="occupied-period ${item.type}" style="top:${top}%;height:${height}%" title="${escapeAttr(item.name)}"><span class="occupied-period-label">${escapeHtml(item.name)}</span></span>`;
+    }).join('');
+    const examLabel=examsOnDay.map(exam=>escapeHtml(exam.name)).join(' · ');
+    html+=`<div class="calendar-day ${examsOnDay.length?'has-exam':''} ${outside?'outside':''} ${selectedDate===key?'selected':''}" data-date="${key}" title="${examsOnDay.length?'Examen : '+examLabel+'. ':''}${occupied ? minutesLabel(occupied)+' occupées (activités + révisions)' : 'Aucun temps occupé renseigné'}">
+      <div class="occupied-timeline">${occupiedBars}</div>
+      <span class="day-number">${d.getDate()}</span>${examsOnDay.length?`<div class="exam-label"><strong>EXAMEN</strong><span>${examLabel}</span></div>`:''}<div class="day-tags">${tags.map(t=>`<i class="day-tag ${t}" title="${t}"></i>`).join('')}</div>
+    </div>`;
+  }
+  document.getElementById('calendar-grid').innerHTML=html;
+  document.querySelectorAll('.calendar-day').forEach(day=>day.addEventListener('click',()=>{selectedDate=day.dataset.date;renderCalendar();renderDayDetails();}));
+  if(!selectedDate) renderDayDetails();
+}
+
+function renderDayDetails() {
+  if(!selectedDate) { document.getElementById('selected-date-title').textContent='Sélectionne un jour'; document.getElementById('day-details').innerHTML='<p class="muted">Clique sur une date pour gérer sa disponibilité, ses activités et ses révisions.</p>'; return; }
+  const key=selectedDate, d=parseDate(key);
+  document.getElementById('selected-date-title').textContent=d.toLocaleDateString('fr-BE',{weekday:'long',day:'numeric',month:'long'});
+  const avail=state.availability[key]||[], acts=state.activities[key]||[], revs=state.revisions[key]||[];
+  const exams=state.exams.filter(e=>e.date===key);
+  document.getElementById('day-details').innerHTML=`
+    ${exams.length?`<div class="detail-block"><h3>Examens</h3>${exams.map(e=>`<div class="detail-row">${escapeHtml(e.name)} · difficulté ${e.difficulty}/5</div>`).join('')}</div>`:''}
+    <div class="detail-block"><h3>Disponibilité</h3>${avail.map(a=>`<div class="detail-row">${escapeHtml(a)}</div>`).join('')||'<p class="muted">Non renseignée</p>'}</div>
+    <div class="detail-block"><h3>Activités</h3>${acts.map((a,index)=>`<div class="detail-row editable-detail"><div>${escapeHtml(a.name)} · ${a.start||'?'}–${a.end||'?'}${a.note?' · '+escapeHtml(a.note):''}</div><div class="item-actions"><button data-edit-activity="${index}" title="Modifier">Modifier</button><button data-delete-activity="${index}" title="Supprimer">Supprimer</button></div></div>`).join('')||'<p class="muted">Aucune</p>'}</div>
+    <div class="detail-block"><h3>Révisions</h3>${revs.map((r,index)=>`<div class="detail-row editable-detail"><div>${escapeHtml(r.courseName)} · ${r.start} · ${minutesLabel(r.minutes)}</div><div class="item-actions"><button data-edit-revision="${index}" title="Modifier">Modifier</button><button data-delete-revision="${index}" title="Supprimer">Supprimer</button></div></div>`).join('')||'<p class="muted">Aucune</p>'}</div>
+    <div class="day-actions">
+      <button data-action="availability">Définir ma disponibilité</button>
+      <button data-action="activity">Ajouter une activité</button>
+      <button data-action="revision">Planifier une révision</button>
+    </div>`;
+  document.querySelectorAll('[data-action]').forEach(b=>b.addEventListener('click',()=>openDayAction(b.dataset.action)));
+  document.querySelectorAll('[data-edit-activity]').forEach(b=>b.onclick=()=>editActivity(Number(b.dataset.editActivity)));
+  document.querySelectorAll('[data-delete-activity]').forEach(b=>b.onclick=()=>deleteActivity(Number(b.dataset.deleteActivity)));
+  document.querySelectorAll('[data-edit-revision]').forEach(b=>b.onclick=()=>editRevision(Number(b.dataset.editRevision)));
+  document.querySelectorAll('[data-delete-revision]').forEach(b=>b.onclick=()=>deleteRevision(Number(b.dataset.deleteRevision)));
+}
+
+document.getElementById('prev-month').onclick=()=>{calendarCursor.setMonth(calendarCursor.getMonth()-1);renderCalendar();};
+document.getElementById('next-month').onclick=()=>{calendarCursor.setMonth(calendarCursor.getMonth()+1);renderCalendar();};
+
+const modal=document.getElementById('modal');
+function openModal(title,fields,submit) {
+  document.getElementById('modal-title').textContent=title;
+  document.getElementById('modal-fields').innerHTML=fields;
+  modal.showModal();
+  document.getElementById('modal-form').onsubmit=e=>{e.preventDefault();const data=new FormData(e.target);modal.close();submit(data);};
+}
+document.getElementById('close-modal').onclick=()=>modal.close();
+document.getElementById('modal-cancel').onclick=()=>modal.close();
+
+function openDayAction(action) {
+  if(action==='availability') openModal('Disponibilité',`
+    <label>Créneaux disponibles (un par ligne)<textarea name="availability" placeholder="09:00–12:00&#10;14:00–18:00">${(state.availability[selectedDate]||[]).join('\n')}</textarea></label>`,
+    data=>{state.availability[selectedDate]=(data.get('availability')||'').split('\n').map(v=>v.trim()).filter(Boolean);saveState();renderCalendar();renderDayDetails();renderDashboard();});
+  if(action==='activity') openModal('Ajouter une activité',`
+    <label>Nom<input name="name" required></label><label>Début<input type="time" name="start" required></label><label>Fin<input type="time" name="end" required></label><label>Note<textarea name="note"></textarea></label>`,
+    data=>{(state.activities[selectedDate] ||= []).push({name:data.get('name'),start:data.get('start'),end:data.get('end'),note:data.get('note')});saveState();renderCalendar();renderDayDetails();});
+  if(action==='revision') openModal('Planifier une révision',`
+    <label>Cours<select name="courseId" required>${state.exams.map(e=>`<option value="${e.id}">${escapeHtml(e.name)}</option>`).join('')}</select></label>
+    <label>Heure de début<input type="time" name="start" value="09:00" required></label><label>Durée (minutes)<input type="number" name="minutes" min="15" step="15" value="60" required></label>`,
+    data=>{const exam=state.exams.find(e=>e.id===data.get('courseId'));(state.revisions[selectedDate] ||= []).push({courseId:exam.id,courseName:exam.name,start:data.get('start'),minutes:Number(data.get('minutes'))});saveState();renderCalendar();renderDayDetails();renderDashboard();renderCourses();});
+}
+
+function editActivity(index) {
+  const activity=(state.activities[selectedDate]||[])[index];
+  if(!activity)return;
+  openModal('Modifier l’activité',`
+    <label>Nom<input name="name" required value="${escapeAttr(activity.name)}"></label>
+    <label>Début<input type="time" name="start" required value="${escapeAttr(activity.start)}"></label>
+    <label>Fin<input type="time" name="end" required value="${escapeAttr(activity.end)}"></label>
+    <label>Note<textarea name="note">${escapeHtml(activity.note||'')}</textarea></label>`,
+    data=>{
+      if(data.get('end')<=data.get('start')){alert('L’heure de fin doit être après l’heure de début.');return;}
+      state.activities[selectedDate][index]={name:data.get('name'),start:data.get('start'),end:data.get('end'),note:data.get('note')};
+      saveState();renderCalendar();renderDayDetails();
+    });
+}
+
+function deleteActivity(index) {
+  if(!confirm('Supprimer cette activité ?'))return;
+  state.activities[selectedDate].splice(index,1);
+  if(!state.activities[selectedDate].length) delete state.activities[selectedDate];
+  saveState();renderCalendar();renderDayDetails();
+}
+
+function editRevision(index) {
+  const revision=(state.revisions[selectedDate]||[])[index];
+  if(!revision)return;
+  openModal('Modifier la révision',`
+    <label>Cours<select name="courseId" required>${state.exams.map(e=>`<option value="${e.id}" ${(e.id===revision.courseId || (!revision.courseId && e.name===revision.courseName))?'selected':''}>${escapeHtml(e.name)}</option>`).join('')}</select></label>
+    <label>Heure de début<input type="time" name="start" required value="${escapeAttr(revision.start)}"></label>
+    <label>Durée (minutes)<input type="number" name="minutes" min="15" step="15" required value="${Number(revision.minutes)||60}"></label>`,
+    data=>{
+      const exam=state.exams.find(e=>e.id===data.get('courseId'));
+      if(!exam)return;
+      state.revisions[selectedDate][index]={courseId:exam.id,courseName:exam.name,start:data.get('start'),minutes:Number(data.get('minutes'))};
+      saveState();renderCalendar();renderDayDetails();renderDashboard();renderCourses();
+    });
+}
+
+function deleteRevision(index) {
+  if(!confirm('Supprimer cette révision ?'))return;
+  state.revisions[selectedDate].splice(index,1);
+  if(!state.revisions[selectedDate].length) delete state.revisions[selectedDate];
+  saveState();renderCalendar();renderDayDetails();renderDashboard();renderCourses();
+}
+
+function renderCourses() {
+  document.getElementById('course-grid').innerHTML=state.exams.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(e=>{
+    const pct=Math.min(100,Math.round((e.completedMinutes||0)/e.workMinutes*100));
+    return `<article class="course-card"><h3>${escapeHtml(e.name)}</h3><div class="course-meta">${formatDate(e.date,{day:'numeric',month:'long',year:'numeric'})} · ${escapeHtml(e.type)}</div>
+      <div class="difficulty">${difficultyStars(e.difficulty)} <span title="Difficulté">${e.difficulty}/5</span></div>
+      <div class="progress"><div style="width:${pct}%"></div></div><div class="course-meta">${pct}% · ${minutesLabel(Math.max(0,e.workMinutes-e.completedMinutes))} restant(s)</div>
+      <div class="card-actions"><button data-edit="${e.id}">Modifier</button><button data-reset="${e.id}">Remise à zéro</button></div></article>`;
+  }).join('');
+  document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>editExam(b.dataset.edit));
+  document.querySelectorAll('[data-reset]').forEach(b=>b.onclick=()=>{const e=state.exams.find(x=>x.id===b.dataset.reset);e.completedMinutes=0;saveState();renderCourses();renderDashboard();});
+}
+document.getElementById('add-exam').onclick=()=>editExam();
+function editExam(id) {
+  const e=id?state.exams.find(x=>x.id===id):{name:'',date:'',type:'Examen',difficulty:3,workMinutes:600,completedMinutes:0};
+  openModal(id?'Modifier l’examen':'Ajouter un examen',`
+    <label>Cours / examen<input name="name" required value="${escapeHtml(e.name)}"></label>
+    <label>Date<input type="date" name="date" required value="${e.date}"></label>
+    <label>Type<input name="type" value="${escapeHtml(e.type||'Examen')}"></label>
+    <label>Difficulté (1 facile – 5 très difficile)<select name="difficulty">${[1,2,3,4,5].map(n=>`<option value="${n}" ${Number(e.difficulty)===n?'selected':''}>${n}</option>`).join('')}</select></label>
+    <label>Charge totale estimée (minutes)<input type="number" name="workMinutes" min="1" value="${e.workMinutes||600}"></label>`,
+    data=>{
+      const values={name:data.get('name'),date:data.get('date'),type:data.get('type'),difficulty:Number(data.get('difficulty')),workMinutes:Number(data.get('workMinutes'))};
+      if(id) Object.assign(e,values); else state.exams.push({id:uid('exam'),completedMinutes:0,...values});
+      saveState();renderCourses();renderDashboard();renderCalendar();
+    });
+}
+
+function openIndexedDB() { return new Promise((resolve,reject)=>{const req=indexedDB.open('blocus-files',1);req.onupgradeneeded=()=>req.result.createObjectStore('files');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);}); }
+async function putFile(id,file){const db=await openIndexedDB();return new Promise((resolve,reject)=>{const tx=db.transaction('files','readwrite');tx.objectStore('files').put(file,id);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});}
+async function getFile(id){const db=await openIndexedDB();return new Promise((resolve,reject)=>{const tx=db.transaction('files','readonly');const req=tx.objectStore('files').get(id);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
+
+function renderBinder() {
+  if(!selectedBinderCourse || !state.exams.some(exam=>exam.name===selectedBinderCourse)) selectedBinderCourse=state.exams[0]?.name||null;
+  const tabs=state.exams.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(exam=>
+    `<button class="binder-tab ${exam.name===selectedBinderCourse?'active':''}" data-binder-course="${escapeHtml(exam.name)}">${escapeHtml(exam.name)}</button>`
+  ).join('');
+  const syntheses=state.syntheses.filter(synthesis=>synthesis.course===selectedBinderCourse);
+  const cards=syntheses.map(s=>`<article class="binder-card"><h3>${escapeHtml(s.title)}</h3>
+    <div class="course-meta">${escapeHtml(s.course)} · ${escapeHtml(s.filename|| (s.link?'Lien externe':'Note'))}</div><p>${escapeHtml(s.notes||'')}</p>
+    <div class="card-actions">${s.fileId?`<button data-download="${s.fileId}">Télécharger</button>`:''}${s.link?`<button data-open-link="${escapeHtml(s.link)}">Ouvrir le lien</button>`:''}<button data-delete-synth="${s.id}">Supprimer</button></div></article>`).join('')||'<p class="empty">Aucune synthèse dans cet intercalaire.</p>';
+  document.getElementById('binder-grid').innerHTML=`<div class="binder-tabs">${tabs}</div><div class="binder-cards">${cards}</div>`;
+  document.querySelectorAll('[data-binder-course]').forEach(tab=>tab.onclick=()=>{
+    selectedBinderCourse=tab.dataset.binderCourse;
+    renderBinder();
+  });
+  document.querySelectorAll('[data-delete-synth]').forEach(b=>b.onclick=()=>{state.syntheses=state.syntheses.filter(s=>s.id!==b.dataset.deleteSynth);saveState();renderBinder();renderDashboard();});
+  document.querySelectorAll('[data-download]').forEach(b=>b.onclick=async()=>{const file=await getFile(b.dataset.download);if(!file)return;const url=URL.createObjectURL(file),a=document.createElement('a');a.href=url;a.download=file.name;a.click();URL.revokeObjectURL(url);});
+  document.querySelectorAll('[data-open-link]').forEach(b=>b.onclick=()=>{const url=safeExternalUrl(b.dataset.openLink);if(url)window.open(url,'_blank','noopener,noreferrer');});
+}
+document.getElementById('add-synthesis').onclick=()=>openModal('Ajouter une synthèse',`
+  <label>Titre<input name="title" required></label><label>Cours<select name="course">${state.exams.map(e=>`<option>${escapeHtml(e.name)}</option>`).join('')}</select></label>
+  <label>Lien vers la synthèse (optionnel)<input type="url" name="link" placeholder="https://..."></label>
+  <label>Ou fichier (optionnel)<input type="file" name="file"></label><label>Notes<textarea name="notes"></textarea></label>`,
+  async data=>{
+    const file=document.querySelector('#modal-fields input[type=file]').files[0],id=file?uid('file'):null;
+    const enteredLink=(data.get('link')||'').trim();
+    const link=enteredLink?safeExternalUrl(enteredLink):null;
+    if(enteredLink && !link) { alert('Veuillez saisir un lien http:// ou https:// valide.'); return; }
+    if(file) await putFile(id,file);
+    state.syntheses.push({id:uid('synth'),title:data.get('title'),course:data.get('course'),notes:data.get('notes'),filename:file?.name,fileId:id,link:link||null});
+    saveState();renderBinder();renderDashboard();
+  });
+
+function renderQuizzes() {
+  document.getElementById('quiz-grid').innerHTML=state.quizzes.map(q=>`<article class="quiz-card"><h3>${escapeHtml(q.title)}</h3><div class="course-meta">${escapeHtml(q.course)} · ${q.questions.length} question(s)</div>
+    <div class="card-actions"><button data-play="${q.id}">S'entraîner</button><button data-delete-quiz="${q.id}">Supprimer</button></div></article>`).join('')||'<p class="empty">Aucun quiz créé.</p>';
+  document.querySelectorAll('[data-play]').forEach(b=>b.onclick=()=>playQuiz(b.dataset.play));
+  document.querySelectorAll('[data-delete-quiz]').forEach(b=>b.onclick=()=>{state.quizzes=state.quizzes.filter(q=>q.id!==b.dataset.deleteQuiz);saveState();renderQuizzes();});
+}
+document.getElementById('add-quiz').onclick=()=>openModal('Créer un quiz',`
+  <label>Titre<input name="title" required></label><label>Cours<select name="course">${state.exams.map(e=>`<option>${escapeHtml(e.name)}</option>`).join('')}</select></label>
+  <label>Questions — une par ligne : question | bonne réponse | mauvais 1 | mauvais 2<textarea name="questions" required placeholder="La capitale belge ? | Bruxelles | Anvers | Liège"></textarea></label>`,
+  data=>{
+    const questions=(data.get('questions')||'').split('\n').map(line=>{const p=line.split('|').map(v=>v.trim());return p.length>=2?{prompt:p[0],answer:p[1],options:[p[1],...p.slice(2)].sort(()=>Math.random-.5)}:null;}).filter(Boolean);
+    if(!questions.length)return;
+    state.quizzes.push({id:uid('quiz'),title:data.get('title'),course:data.get('course'),questions});saveState();renderQuizzes();
+  });
+function playQuiz(id) {
+  const q=state.quizzes.find(x=>x.id===id);let index=0,score=0;
+  const next=()=>{
+    if(index>=q.questions.length){openModal('Résultat',`<p>Score : <strong>${score}/${q.questions.length}</strong></p>`,()=>{});return;}
+    const question=q.questions[index];
+    openModal(`${q.title} — ${index+1}/${q.questions.length}`,`
+      <p><strong>${escapeHtml(question.prompt)}</strong></p>${question.options.map(o=>`<label><input type="radio" name="answer" value="${escapeHtml(o)}" required> ${escapeHtml(o)}</label>`).join('')}`,
+      data=>{if(data.get('answer')===question.answer)score++;index++;next();});
+  };next();
+}
+
+let timer=null,timerRemaining=3600,timerInitial=3600,timerMode='Travail',timerCycles=3,timerCycle=1,timerRunning=false;
+function formatTimer(seconds) {
+  const hours=Math.floor(seconds/3600);
+  const minutes=Math.floor((seconds%3600)/60);
+  const secs=seconds%60;
+  return `${String(hours).padStart(2,'0')}:${String(minutes).padStart(2,'0')}:${String(secs).padStart(2,'0')}`;
+}
+function updateTimer(){
+  document.getElementById('timer-display').textContent=formatTimer(timerRemaining);
+  document.getElementById('timer-progress-bar').style.width=`${timerInitial?((timerInitial-timerRemaining)/timerInitial*100):0}%`;
+  document.getElementById('timer-mode').textContent=`${timerMode}${timerMode==='Travail'?` · cycle ${timerCycle}/${timerCycles}`:''}`;
+  document.title=`${timerMode==='Travail'?'●':'○'} ${document.getElementById('timer-display').textContent} — Blocus`;
+}
+document.getElementById('timer-start').onclick=()=>{
+  timerRunning=!timerRunning;
+  document.getElementById('timer-start').textContent=timerRunning?'Pause':'Démarrer';
+  if(timerRunning){timer=setInterval(()=>{timerRemaining--;if(timerRemaining<=0){clearInterval(timer);timerRunning=false;document.getElementById('timer-start').textContent='Démarrer';if(timerMode==='Travail'){timerMode='Pause';timerInitial=Number(document.getElementById('break-minutes').value)*60;}else{timerCycle++;timerMode=timerCycle>timerCycles?'Travail terminé':'Travail';timerInitial=Number(document.getElementById('work-minutes').value)*60;}timerRemaining=timerInitial;updateTimer();}else updateTimer();},1000);}else clearInterval(timer);
+};
+document.getElementById('timer-reset').onclick=()=>{clearInterval(timer);timerRunning=false;timerMode='Travail';timerCycle=1;timerInitial=Number(document.getElementById('work-minutes').value)*60;timerRemaining=timerInitial;document.getElementById('timer-start').textContent='Démarrer';updateTimer();};
+document.getElementById('timer-settings').onsubmit=e=>{e.preventDefault();timerCycles=Number(document.getElementById('cycles').value);timerCycle=1;timerMode='Travail';timerInitial=Number(document.getElementById('work-minutes').value)*60;timerRemaining=timerInitial;clearInterval(timer);timerRunning=false;document.getElementById('timer-start').textContent='Démarrer';document.getElementById('timer-status').textContent=`Série appliquée : ${timerCycles} cycle(s), ${document.getElementById('work-minutes').value} min de travail / ${document.getElementById('break-minutes').value} min de pause.`;updateTimer();};
+
+renderDashboard();renderCalendar();renderCourses();renderBinder();renderQuizzes();updateTimer();
