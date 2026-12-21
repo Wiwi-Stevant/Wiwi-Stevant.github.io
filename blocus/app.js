@@ -113,10 +113,24 @@ async function persistStateDatabase() {
   } catch {}
 }
 function saveState() {
-  try { localStorage.setItem(STORAGE_KEY,JSON.stringify(state)); } catch {}
+  try { localStorage.setItem(STORAGE_KEY,JSON.stringify(state)); } catch (error) { console.error('Impossible de sauvegarder localement',error); }
   persistStateDatabase();
-  set(stateRef, state).catch(()=>{});
+  set(stateRef, sanitizeForFirebase(state)).catch(error=>console.error('Impossible de sauvegarder Firebase',error));
 }
+
+function sanitizeForFirebase(value) {
+  if(value === undefined) return null;
+  if(Array.isArray(value)) return value.map(sanitizeForFirebase);
+  if(value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([,child])=>child !== undefined)
+        .map(([key,child])=>[key,sanitizeForFirebase(child)])
+    );
+  }
+  return value;
+}
+
 function uid(prefix) { return prefix + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,6); }
 function dateKey(date) { return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`; }
 function parseDate(key) { const [y,m,d]=key.split('-').map(Number); return new Date(y,m-1,d); }
@@ -515,7 +529,7 @@ document.getElementById('add-synthesis').onclick=()=>openModal('Ajouter une synt
       const fileData=await fileToBase64(file);
       state.syntheses.push({id:uid('synth'),title:data.get('title'),course:data.get('course'),notes:data.get('notes'),filename:file?.name,fileId:id,fileType:file.type||'',fileData,link:link||null});
     }else{
-      state.syntheses.push({id:uid('synth'),title:data.get('title'),course:data.get('course'),notes:data.get('notes'),filename:file?.name,fileId:id,link:link||null});
+      state.syntheses.push({id:uid('synth'),title:data.get('title'),course:data.get('course'),notes:data.get('notes'),filename:null,fileId:null,link:link||null});
     }
     saveState();renderBinder();renderDashboard();
   });
