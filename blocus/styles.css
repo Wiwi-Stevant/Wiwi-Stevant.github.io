@@ -1,6 +1,6 @@
 :root {
   --ink:#172033; --muted:#697386; --bg:#f3f5f9; --panel:#fff;
-  --primary:#5b5bd6; --primary-dark:#4848b8; --border:#e3e7ef;
+  --primary:#5b5bd6; --primary-dark:#4848b8; --border:#e3e7ef; --danger:#dc3545;
   --available:#22a06b; --activity:#ef8354; --revision:#7b61ff; --exam:#dc3545;
 }
 * { box-sizing:border-box; }
@@ -99,6 +99,8 @@ main { margin-left:230px; min-height:100vh; }
 .timer-panel { text-align:center; }
 .timer-mode { font-size:18px; margin-top:10px; }
 .timer-display { font-size:70px; font-weight:800; letter-spacing:-3px; margin:12px 0; }
+.timer-completion { min-height:24px; font-weight:800; color:var(--danger); }
+.timer-panel.timer-complete { border:2px solid var(--danger); background:#fff1f2; box-shadow:0 0 0 6px rgba(220,38,38,.08); }
 .timer-progress { height:8px; background:#edf0f5; border-radius:99px; overflow:hidden; }
 .timer-progress div { height:100%; width:0; background:var(--primary); }
 .timer-actions { display:flex; justify-content:center; gap:8px; margin-top:18px; }

@@ -370,6 +370,56 @@ function openIndexedDB() { return new Promise((resolve,reject)=>{const req=index
 async function putFile(id,file){const db=await openIndexedDB();return new Promise((resolve,reject)=>{const tx=db.transaction('files','readwrite');tx.objectStore('files').put(file,id);tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);});}
 async function getFile(id){const db=await openIndexedDB();return new Promise((resolve,reject)=>{const tx=db.transaction('files','readonly');const req=tx.objectStore('files').get(id);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
 
+function fileToBase64(file){
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(String(reader.result).split(',')[1]);
+    reader.onerror=()=>reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+function base64ToBlob(base64,type){
+  const binary=atob(base64);
+  const bytes=new Uint8Array(binary.length);
+  for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
+  return new Blob([bytes],{type:type||'application/octet-stream'});
+}
+
+async function downloadSharedFile(fileId, filename, fileType, fileData) {
+  const localFile=await getFile(fileId);
+  if(localFile){
+    if(!fileData && localFile.size<=2*1024*1024){
+      const synthesis=state.syntheses.find(item=>item.fileId===fileId);
+      if(synthesis){
+        synthesis.fileData=await fileToBase64(localFile);
+        synthesis.fileType=localFile.type||synthesis.fileType||'';
+        saveState();
+      }
+    }
+    const url=URL.createObjectURL(localFile);
+    const link=document.createElement('a');
+    link.href=url;
+    link.download=localFile.name||filename||'synthese';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    return;
+  }
+  if(!fileData) throw new Error('Fichier indisponible');
+  const blob=base64ToBlob(fileData,fileType);
+  const objectUrl=URL.createObjectURL(blob);
+  const link=document.createElement('a');
+  link.href=objectUrl;
+  link.download=filename||'synthese';
+  link.target='_blank';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
+}
+
 function renderBinder() {
   if(!selectedBinderCourse || !state.exams.some(exam=>exam.name===selectedBinderCourse)) selectedBinderCourse=state.exams[0]?.name||null;
   const tabs=state.exams.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(exam=>
@@ -385,7 +435,14 @@ function renderBinder() {
     renderBinder();
   });
   document.querySelectorAll('[data-delete-synth]').forEach(b=>b.onclick=()=>{state.syntheses=state.syntheses.filter(s=>s.id!==b.dataset.deleteSynth);saveState();renderBinder();renderDashboard();});
-  document.querySelectorAll('[data-download]').forEach(b=>b.onclick=async()=>{const file=await getFile(b.dataset.download);if(!file)return;const url=URL.createObjectURL(file),a=document.createElement('a');a.href=url;a.download=file.name;a.click();URL.revokeObjectURL(url);});
+  document.querySelectorAll('[data-download]').forEach(b=>b.onclick=async()=>{
+    const synthesis=state.syntheses.find(item=>item.fileId===b.dataset.download);
+    try{
+      await downloadSharedFile(b.dataset.download,synthesis?.filename,synthesis?.fileType,synthesis?.fileData);
+    }catch(error){
+      alert(`Impossible de télécharger la synthèse : ${error.message}`);
+    }
+  });
   document.querySelectorAll('[data-open-link]').forEach(b=>b.onclick=()=>{const url=safeExternalUrl(b.dataset.openLink);if(url)window.open(url,'_blank','noopener,noreferrer');});
 }
 document.getElementById('add-synthesis').onclick=()=>openModal('Ajouter une synthèse',`
@@ -397,8 +454,14 @@ document.getElementById('add-synthesis').onclick=()=>openModal('Ajouter une synt
     const enteredLink=(data.get('link')||'').trim();
     const link=enteredLink?safeExternalUrl(enteredLink):null;
     if(enteredLink && !link) { alert('Veuillez saisir un lien http:// ou https:// valide.'); return; }
-    if(file) await putFile(id,file);
-    state.syntheses.push({id:uid('synth'),title:data.get('title'),course:data.get('course'),notes:data.get('notes'),filename:file?.name,fileId:id,link:link||null});
+    if(file){
+      await putFile(id,file);
+      if(file.size>2*1024*1024){alert('Ce fichier dépasse 2 Mo. Utilise un fichier plus petit pour cette synchronisation base64.');return;}
+      const fileData=await fileToBase64(file);
+      state.syntheses.push({id:uid('synth'),title:data.get('title'),course:data.get('course'),notes:data.get('notes'),filename:file?.name,fileId:id,fileType:file.type||'',fileData,link:link||null});
+    }else{
+      state.syntheses.push({id:uid('synth'),title:data.get('title'),course:data.get('course'),notes:data.get('notes'),filename:file?.name,fileId:id,link:link||null});
+    }
     saveState();renderBinder();renderDashboard();
   });
 
@@ -427,7 +490,7 @@ function playQuiz(id) {
   };next();
 }
 
-let timer=null,timerRemaining=3600,timerInitial=3600,timerMode='Travail',timerCycles=3,timerCycle=1,timerRunning=false;
+let timer=null,timerRemaining=3600,timerInitial=3600,timerMode='Travail',timerCycles=3,timerCycle=1,timerRunning=false,timerPhaseComplete=null;
 function formatTimer(seconds) {
   const hours=Math.floor(seconds/3600);
   const minutes=Math.floor((seconds%3600)/60);
@@ -437,16 +500,46 @@ function formatTimer(seconds) {
 function updateTimer(){
   document.getElementById('timer-display').textContent=formatTimer(timerRemaining);
   document.getElementById('timer-progress-bar').style.width=`${timerInitial?((timerInitial-timerRemaining)/timerInitial*100):0}%`;
-  document.getElementById('timer-mode').textContent=`${timerMode}${timerMode==='Travail'?` · cycle ${timerCycle}/${timerCycles}`:''}`;
+  document.getElementById('timer-mode').textContent=`${timerMode==='Travail'||timerMode==='Pause'?`${timerMode}${timerMode==='Travail'?` · cycle ${timerCycle}/${timerCycles}`:''}`:timerMode}`;
   document.title=`${timerMode==='Travail'?'●':'○'} ${document.getElementById('timer-display').textContent} — Blocus`;
+  const timerPanel=document.querySelector('.timer-panel');
+  const completion=document.getElementById('timer-completion');
+  timerPanel.classList.toggle('timer-complete',Boolean(timerPhaseComplete));
+  if(timerPhaseComplete==='work') completion.textContent='Travail terminé — démarre la pause quand tu es prêt';
+  else if(timerPhaseComplete==='break') completion.textContent=timerCycle>=timerCycles?'Série terminée — bravo !':'Pause terminée — prêt pour le cycle suivant';
+  else completion.textContent='';
+}
+function startTimerTick(){
+  clearInterval(timer);
+  timerRunning=true;
+  document.getElementById('timer-start').textContent='Pause';
+  timer=setInterval(()=>{
+    timerRemaining--;
+    if(timerRemaining<=0){
+      timerRemaining=0;
+      clearInterval(timer);
+      timerRunning=false;
+      timerPhaseComplete=timerMode==='Travail'?'work':'break';
+      document.getElementById('timer-start').textContent=timerPhaseComplete==='work'?'Démarrer la pause':timerCycle>=timerCycles?'Recommencer':'Cycle suivant';
+      updateTimer();
+    }else updateTimer();
+  },1000);
 }
 document.getElementById('timer-start').onclick=()=>{
-  timerRunning=!timerRunning;
-  document.getElementById('timer-start').textContent=timerRunning?'Pause':'Démarrer';
-  if(timerRunning){timer=setInterval(()=>{timerRemaining--;if(timerRemaining<=0){clearInterval(timer);timerRunning=false;document.getElementById('timer-start').textContent='Démarrer';if(timerMode==='Travail'){timerMode='Pause';timerInitial=Number(document.getElementById('break-minutes').value)*60;}else{timerCycle++;timerMode=timerCycle>timerCycles?'Travail terminé':'Travail';timerInitial=Number(document.getElementById('work-minutes').value)*60;}timerRemaining=timerInitial;updateTimer();}else updateTimer();},1000);}else clearInterval(timer);
+  if(timerPhaseComplete==='work'){
+    timerMode='Pause';timerInitial=Number(document.getElementById('break-minutes').value)*60;timerRemaining=timerInitial;timerPhaseComplete=null;updateTimer();startTimerTick();return;
+  }
+  if(timerPhaseComplete==='break'){
+    if(timerCycle>=timerCycles){
+      timerMode='Travail';timerCycle=1;timerInitial=Number(document.getElementById('work-minutes').value)*60;timerRemaining=timerInitial;timerPhaseComplete=null;document.getElementById('timer-start').textContent='Démarrer';updateTimer();return;
+    }
+    timerCycle++;timerMode='Travail';timerInitial=Number(document.getElementById('work-minutes').value)*60;timerRemaining=timerInitial;timerPhaseComplete=null;updateTimer();startTimerTick();return;
+  }
+  if(timerRunning){clearInterval(timer);timerRunning=false;document.getElementById('timer-start').textContent='Reprendre';return;}
+  startTimerTick();
 };
-document.getElementById('timer-reset').onclick=()=>{clearInterval(timer);timerRunning=false;timerMode='Travail';timerCycle=1;timerInitial=Number(document.getElementById('work-minutes').value)*60;timerRemaining=timerInitial;document.getElementById('timer-start').textContent='Démarrer';updateTimer();};
-document.getElementById('timer-settings').onsubmit=e=>{e.preventDefault();timerCycles=Number(document.getElementById('cycles').value);timerCycle=1;timerMode='Travail';timerInitial=Number(document.getElementById('work-minutes').value)*60;timerRemaining=timerInitial;clearInterval(timer);timerRunning=false;document.getElementById('timer-start').textContent='Démarrer';document.getElementById('timer-status').textContent=`Série appliquée : ${timerCycles} cycle(s), ${document.getElementById('work-minutes').value} min de travail / ${document.getElementById('break-minutes').value} min de pause.`;updateTimer();};
+document.getElementById('timer-reset').onclick=()=>{clearInterval(timer);timerRunning=false;timerPhaseComplete=null;timerMode='Travail';timerCycle=1;timerInitial=Number(document.getElementById('work-minutes').value)*60;timerRemaining=timerInitial;document.getElementById('timer-start').textContent='Démarrer';updateTimer();};
+document.getElementById('timer-settings').onsubmit=e=>{e.preventDefault();timerCycles=Number(document.getElementById('cycles').value);timerCycle=1;timerMode='Travail';timerInitial=Number(document.getElementById('work-minutes').value)*60;timerRemaining=timerInitial;clearInterval(timer);timerRunning=false;timerPhaseComplete=null;document.getElementById('timer-start').textContent='Démarrer';document.getElementById('timer-status').textContent=`Série appliquée : ${timerCycles} cycle(s), ${document.getElementById('work-minutes').value} min de travail / ${document.getElementById('break-minutes').value} min de pause.`;updateTimer();};
 
 async function bootstrap() {
   await firebaseReady;
