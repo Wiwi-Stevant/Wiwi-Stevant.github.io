@@ -420,6 +420,31 @@ async function downloadSharedFile(fileId, filename, fileType, fileData) {
   setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);
 }
 
+async function previewSharedFile(synthesis){
+  let blob=null;
+  const localFile=synthesis?.fileId ? await getFile(synthesis.fileId) : null;
+  if(localFile){
+    blob=localFile;
+  }else if(synthesis?.fileData){
+    blob=base64ToBlob(synthesis.fileData,synthesis.fileType||'');
+  }
+  if(!blob){
+    alert("Cette synthèse n'est pas disponible sur cet appareil. Elle doit avoir été ajoutée après la synchronisation base64 ou être synchronisée depuis l'appareil qui possède le fichier.");
+    return;
+  }
+
+  const type=blob.type||synthesis?.fileType||'';
+  const url=URL.createObjectURL(blob);
+  let preview;
+  if(type.startsWith('image/')){
+    preview=`<img class="synthesis-preview" src="${url}" alt="${escapeAttr(synthesis?.title||'Synthèse')}">`;
+  }else{
+    preview=`<iframe class="synthesis-preview" src="${url}" title="${escapeAttr(synthesis?.title||'Synthèse')}"></iframe>`;
+  }
+  openModal(synthesis?.title||'Synthèse',preview,()=>{});
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
+
 function renderBinder() {
   if(!selectedBinderCourse || !state.exams.some(exam=>exam.name===selectedBinderCourse)) selectedBinderCourse=state.exams[0]?.name||null;
   const tabs=state.exams.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(exam=>
@@ -428,13 +453,17 @@ function renderBinder() {
   const syntheses=state.syntheses.filter(synthesis=>synthesis.course===selectedBinderCourse);
   const cards=syntheses.map(s=>`<article class="binder-card"><h3>${escapeHtml(s.title)}</h3>
     <div class="course-meta">${escapeHtml(s.course)} · ${escapeHtml(s.filename|| (s.link?'Lien externe':'Note'))}</div><p>${escapeHtml(s.notes||'')}</p>
-    <div class="card-actions">${s.fileId?`<button data-download="${s.fileId}">Télécharger</button>`:''}${s.link?`<button data-open-link="${escapeHtml(s.link)}">Ouvrir le lien</button>`:''}<button data-delete-synth="${s.id}">Supprimer</button></div></article>`).join('')||'<p class="empty">Aucune synthèse dans cet intercalaire.</p>';
+    <div class="card-actions">${s.fileId?`<button data-preview-synth="${s.id}">Afficher</button><button data-download="${s.fileId}">Télécharger</button>`:''}${s.link?`<button data-open-link="${escapeHtml(s.link)}">Ouvrir le lien</button>`:''}<button data-delete-synth="${s.id}">Supprimer</button></div></article>`).join('')||'<p class="empty">Aucune synthèse dans cet intercalaire.</p>';
   document.getElementById('binder-grid').innerHTML=`<div class="binder-tabs">${tabs}</div><div class="binder-cards">${cards}</div>`;
   document.querySelectorAll('[data-binder-course]').forEach(tab=>tab.onclick=()=>{
     selectedBinderCourse=tab.dataset.binderCourse;
     renderBinder();
   });
   document.querySelectorAll('[data-delete-synth]').forEach(b=>b.onclick=()=>{state.syntheses=state.syntheses.filter(s=>s.id!==b.dataset.deleteSynth);saveState();renderBinder();renderDashboard();});
+  document.querySelectorAll('[data-preview-synth]').forEach(b=>b.onclick=()=>{
+    const synthesis=state.syntheses.find(item=>item.id===b.dataset.previewSynth);
+    previewSharedFile(synthesis);
+  });
   document.querySelectorAll('[data-download]').forEach(b=>b.onclick=async()=>{
     const synthesis=state.syntheses.find(item=>item.fileId===b.dataset.download);
     try{
