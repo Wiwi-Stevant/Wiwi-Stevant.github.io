@@ -222,7 +222,7 @@ function renderCalendar() {
   let html='';
   for(let i=0;i<42;i++){
     const d=new Date(start); d.setDate(start.getDate()+i);
-    const key=dateKey(d), outside=d.getMonth()!=month;
+    const key=dateKey(d), outside=d.getMonth()!=month, isToday=key===dateKey(new Date());
     const tags=[];
     if(state.availability[key]?.length) tags.push('available');
     if(state.activities[key]?.length) tags.push('activity');
@@ -236,7 +236,7 @@ function renderCalendar() {
       return `<span class="occupied-period ${item.type}" style="top:${top}%;height:${height}%" title="${escapeAttr(item.name)}"><span class="occupied-period-label">${escapeHtml(item.name)}</span></span>`;
     }).join('');
     const examLabel=examsOnDay.map(exam=>escapeHtml(exam.name)).join(' · ');
-    html+=`<div class="calendar-day ${examsOnDay.length?'has-exam':''} ${outside?'outside':''} ${selectedDate===key?'selected':''}" data-date="${key}" title="${examsOnDay.length?'Examen : '+examLabel+'. ':''}${occupied ? minutesLabel(occupied)+' occupées (activités + révisions)' : 'Aucun temps occupé renseigné'}">
+    html+=`<div class="calendar-day ${examsOnDay.length?'has-exam':''} ${outside?'outside':''} ${isToday?'today':''} ${selectedDate===key?'selected':''}" data-date="${key}" title="${examsOnDay.length?'Examen : '+examLabel+'. ':''}${occupied ? minutesLabel(occupied)+' occupées (activités + révisions)' : 'Aucun temps occupé renseigné'}">
       <div class="occupied-timeline">${occupiedBars}</div>
       <span class="day-number">${d.getDate()}</span>${examsOnDay.length?`<div class="exam-label"><strong>EXAMEN</strong><span>${examLabel}</span></div>`:''}<div class="day-tags">${tags.map(t=>`<i class="day-tag ${t}" title="${t}"></i>`).join('')}</div>
     </div>`;
@@ -434,6 +434,32 @@ async function previewSharedFile(synthesis){
   }
 
   const type=blob.type||synthesis?.fileType||'';
+  const filename=(synthesis?.filename||'').toLowerCase();
+  const isDocx=filename.endsWith('.docx') || type==='application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  const isDoc=filename.endsWith('.doc') || type==='application/msword';
+  if(isDocx){
+    openModal(synthesis?.title||'Synthèse','<div id="docx-preview" class="docx-preview"><p class="muted">Chargement du document…</p></div>',()=>{});
+    try{
+      if(!window.mammoth){
+        await new Promise((resolve,reject)=>{
+          const script=document.createElement('script');
+          script.src='https://cdn.jsdelivr.net/npm/mammoth@1.8.0/mammoth.browser.min.js';
+          script.onload=resolve;
+          script.onerror=()=>reject(new Error('Impossible de charger le lecteur DOCX'));
+          document.head.appendChild(script);
+        });
+      }
+      const result=await window.mammoth.convertToHtml({arrayBuffer:await blob.arrayBuffer()});
+      document.getElementById('docx-preview').innerHTML=result.value;
+    }catch(error){
+      document.getElementById('docx-preview').innerHTML=`<p>Impossible d'afficher ce DOCX. ${escapeHtml(error.message)}</p>`;
+    }
+    return;
+  }
+  if(isDoc){
+    openModal(synthesis?.title||'Synthèse','<p>Les fichiers .doc anciens ne peuvent pas être affichés directement dans tous les navigateurs. Utilise Télécharger pour l\'ouvrir dans Word.</p>',()=>{});
+    return;
+  }
   const url=URL.createObjectURL(blob);
   let preview;
   if(type.startsWith('image/')){
@@ -477,7 +503,7 @@ function renderBinder() {
 document.getElementById('add-synthesis').onclick=()=>openModal('Ajouter une synthèse',`
   <label>Titre<input name="title" required></label><label>Cours<select name="course">${state.exams.map(e=>`<option>${escapeHtml(e.name)}</option>`).join('')}</select></label>
   <label>Lien vers la synthèse (optionnel)<input type="url" name="link" placeholder="https://..."></label>
-  <label>Ou fichier (optionnel)<input type="file" name="file"></label><label>Notes<textarea name="notes"></textarea></label>`,
+  <label>Ou fichier (optionnel)<input type="file" name="file" accept=".pdf,.doc,.docx,image/*,text/*"></label><label>Notes<textarea name="notes"></textarea></label>`,
   async data=>{
     const file=document.querySelector('#modal-fields input[type=file]').files[0],id=file?uid('file'):null;
     const enteredLink=(data.get('link')||'').trim();
