@@ -2,51 +2,18 @@
 <html lang="fr">
 <head>
     <meta charset="UTF-8">
-    <script src="js/script.js"></script>
-    <link rel="stylesheet" href="css/style.css">
-    <title>Portfolio</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Accueil | Wiwi Stevant</title>
+    <link rel="stylesheet" href="style.css">
 </head>
-<body onload="init()">
-    <header>
-        <nav>
-            <a href="index.html">Portfolio</a>
-            <a href="cv.html">CV</a>
+<body>
+    <main class="page">
+        <h1>Wiwi Stevant</h1>
+        <nav aria-label="Navigation principale">
+            <a href="portfolio/index.html">Portfolio</a>
+            <a href="portfolio/cv.html">CV</a>
             <a href="blocus/index.html">Blocus</a>
         </nav>
-        <h1>Portfolio de William Stevant (HE202476)</h1>
-        <h2>Total des heures :</h2>
-        <table id="recap">
-            <tr>
-                <th>Heures comptabilisées</th>
-                <th>Heures totales</th>
-            </tr>
-            <tr>
-                <td id="HTC"></td>
-                <td id="HTT"></td>
-            </tr>
-        </table>
-        <button onClick="EF()" id="voyageBtn">Retirer les voyages</button>
-    </header>
-
-    <section id="sectionInfo">
-        <div id="colloneGauche">
-            <table id="tableauActivites">
-                <thead>
-                    <tr>
-                        <th>Date</th>
-                        <th>Activité</th>
-                        <th>Heures comptabilisées</th>
-                        <th>Heures totales</th>
-                    </tr>
-                </thead>
-                <tbody id="tableActivities">
-                </tbody>
-            </table>
-        </div>
-        <div id="infoActi">
-            
-        </div>
-    </section>
-
+    </main>
 </body>
 </html>
