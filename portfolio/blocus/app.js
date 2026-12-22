@@ -209,11 +209,34 @@ document.querySelectorAll('.nav-item').forEach(button => button.addEventListener
 
 document.getElementById('today').textContent=new Date().toLocaleDateString('fr-BE',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
 
+function updateGlobalLearningProgress() {
+  const allTodos=state.exams.flatMap(exam=>Array.isArray(exam.todos)?exam.todos:[]);
+  const completedTodos=allTodos.filter(todo=>todo.done).length;
+  const globalPercent=allTodos.length?Math.round(completedTodos/allTodos.length*100):0;
+  const targets=[
+    ['global-learning-percent','global-learning-progress','global-learning-progress-bar','global-learning-details'],
+    ['courses-global-learning-percent','courses-global-learning-progress','courses-global-learning-progress-bar','courses-global-learning-details']
+  ];
+  targets.forEach(([percentId,progressId,barId,detailsId])=>{
+    const percent=document.getElementById(percentId);
+    const progress=document.getElementById(progressId);
+    const bar=document.getElementById(barId);
+    const details=document.getElementById(detailsId);
+    if(percent) percent.textContent=`${globalPercent}%`;
+    if(progress) progress.setAttribute('aria-valuenow',globalPercent);
+    if(bar) bar.style.width=`${globalPercent}%`;
+    if(details) details.textContent=completedTodos===1
+      ? `1 tâche cochée sur ${allTodos.length}`
+      : `${completedTodos} tâches cochées sur ${allTodos.length}`;
+  });
+}
+
 function renderDashboard() {
   const today=new Date(); today.setHours(0,0,0,0);
   const future=state.exams.filter(e=>parseDate(e.date)>=today).sort((a,b)=>a.date.localeCompare(b.date));
   const remaining=future.reduce((sum,e)=>sum+Math.max(0,e.workMinutes-e.completedMinutes),0);
   const planned=Object.values(state.revisions).reduce((sum,a)=>sum+(a||[]).reduce((s,r)=>s+Number(r.minutes||0),0),0);
+  updateGlobalLearningProgress();
   document.getElementById('stats').innerHTML=`
     <div class="stat">Examens à venir<strong>${future.length}</strong></div>
     <div class="stat">Travail restant<strong>${minutesLabel(remaining)}</strong></div>
@@ -357,6 +380,7 @@ function deleteRevision(index) {
 }
 
 function renderCourses() {
+  updateGlobalLearningProgress();
   document.getElementById('course-grid').innerHTML=state.exams.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(e=>{
     const todos=Array.isArray(e.todos)?e.todos:[];
     const doneCount=todos.filter(todo=>todo.done).length;
@@ -396,6 +420,7 @@ function renderCourses() {
     todo.done=input.checked;
     saveState();
     renderCourses();
+    renderDashboard();
   });
   document.querySelectorAll('[data-todo-delete]').forEach(button=>button.onclick=()=>{
     const exam=state.exams.find(item=>item.id===button.dataset.todoDelete);
@@ -403,6 +428,7 @@ function renderCourses() {
     exam.todos=exam.todos.filter(todo=>todo.id!==button.dataset.todoId);
     saveState();
     renderCourses();
+    renderDashboard();
   });
   document.querySelectorAll('[data-todo-add]').forEach(form=>form.onsubmit=e=>{
     e.preventDefault();
@@ -413,6 +439,7 @@ function renderCourses() {
     exam.todos.push({id:uid('todo'),text,done:false});
     saveState();
     renderCourses();
+    renderDashboard();
   });
 }
 document.getElementById('add-exam').onclick=()=>editExam();

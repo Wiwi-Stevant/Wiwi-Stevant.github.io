@@ -34,6 +34,19 @@
 
     <section id="dashboard" class="view active">
       <div class="stats" id="stats"></div>
+      <article class="panel learning-progress-panel">
+        <div class="learning-progress-head">
+          <div>
+            <p class="eyebrow">Tous les examens</p>
+            <h2>Avancement global de l’apprentissage</h2>
+          </div>
+          <strong id="global-learning-percent">0%</strong>
+        </div>
+        <div id="global-learning-progress" class="progress global-learning-progress" role="progressbar" aria-label="Avancement global de l’apprentissage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="global-learning-progress-bar" style="width:0%"></div>
+        </div>
+        <div id="global-learning-details" class="course-meta">0 tâche cochée sur 0</div>
+      </article>
       <div class="grid-two">
         <article class="panel">
           <div class="panel-head"><h2>Examens à venir</h2></div>
@@ -78,6 +91,19 @@
         <h2>Cours & examens</h2>
         <button class="primary" id="add-exam">Ajouter un examen</button>
       </div>
+      <article class="panel learning-progress-panel courses-learning-progress">
+        <div class="learning-progress-head">
+          <div>
+            <p class="eyebrow">Tous les examens</p>
+            <h2>Avancement global de l’apprentissage</h2>
+          </div>
+          <strong id="courses-global-learning-percent">0%</strong>
+        </div>
+        <div id="courses-global-learning-progress" class="progress global-learning-progress" role="progressbar" aria-label="Avancement global de l’apprentissage" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div id="courses-global-learning-progress-bar" style="width:0%"></div>
+        </div>
+        <div id="courses-global-learning-details" class="course-meta">0 tâche cochée sur 0</div>
+      </article>
       <div id="course-grid" class="course-grid"></div>
     </section>
 
