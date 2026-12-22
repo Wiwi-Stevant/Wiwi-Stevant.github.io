@@ -358,12 +358,19 @@ function deleteRevision(index) {
 
 function renderCourses() {
   document.getElementById('course-grid').innerHTML=state.exams.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(e=>{
-    const pct=Math.min(100,Math.round((e.completedMinutes||0)/e.workMinutes*100));
     const todos=Array.isArray(e.todos)?e.todos:[];
     const doneCount=todos.filter(todo=>todo.done).length;
+    const todoPct=todos.length?Math.round(doneCount/todos.length*100):null;
+    const timePct=Math.min(100,Math.round((e.completedMinutes||0)/e.workMinutes*100));
+    const pct=todoPct ?? timePct;
+    const progressLabel=todos.length
+      ? `Avancement : ${pct}% (${doneCount}/${todos.length} tâches)`
+      : `Avancement estimé : ${pct}% (minutes)`;
     return `<article class="course-card"><h3>${escapeHtml(e.name)}</h3><div class="course-meta">${formatDate(e.date,{day:'numeric',month:'long',year:'numeric'})} · ${escapeHtml(e.type)}</div>
       <div class="difficulty">${difficultyStars(e.difficulty)} <span title="Difficulté">${e.difficulty}/5</span></div>
-      <div class="progress"><div style="width:${pct}%"></div></div><div class="course-meta">${pct}% · ${minutesLabel(Math.max(0,e.workMinutes-e.completedMinutes))} restant(s)</div>
+      <div class="progress" role="progressbar" aria-label="Avancement de ${escapeAttr(e.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><div style="width:${pct}%"></div></div>
+      <div class="course-meta">${progressLabel}</div>
+      <div class="course-meta">${minutesLabel(Math.max(0,e.workMinutes-e.completedMinutes))} estimé(es) restant(s)</div>
       <div class="course-todo">
         <div class="course-todo-head"><h4>À étudier</h4><span>${doneCount}/${todos.length}</span></div>
         <div class="todo-list">
