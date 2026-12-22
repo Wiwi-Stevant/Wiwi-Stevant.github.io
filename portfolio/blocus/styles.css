@@ -94,6 +94,20 @@ main { margin-left:230px; min-height:100vh; }
 .course-meta { color:var(--muted); font-size:13px; }
 .progress { height:8px; background:#edf0f5; border-radius:99px; overflow:hidden; margin:12px 0 6px; }
 .progress div { height:100%; background:var(--primary); }
+.course-todo { border-top:1px solid var(--border); margin-top:14px; padding-top:12px; }
+.course-todo-head { display:flex; align-items:center; justify-content:space-between; }
+.course-todo-head h4 { margin:0; font-size:14px; }
+.course-todo-head span { color:var(--muted); font-size:12px; }
+.todo-list { display:flex; flex-direction:column; gap:5px; margin:8px 0; }
+.todo-item { display:flex; align-items:flex-start; gap:6px; border-radius:7px; background:#f7f8fb; padding:7px 8px; }
+.todo-item label { display:flex; grid-template-columns:none; align-items:flex-start; gap:8px; flex:1; min-width:0; color:var(--ink); font-size:13px; cursor:pointer; }
+.todo-item input { width:16px; height:16px; flex:none; margin:1px 0 0; accent-color:var(--primary); }
+.todo-item.done span { color:var(--muted); text-decoration:line-through; }
+.todo-delete { border:0; background:transparent; color:var(--muted); width:22px; height:22px; padding:0; line-height:20px; font-size:18px; }
+.todo-empty { color:var(--muted); font-size:12px; margin:6px 0; }
+.todo-add { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; }
+.todo-add input { min-width:0; padding:8px 9px; }
+.todo-add button { border:0; border-radius:8px; background:var(--primary); color:white; padding:8px 10px; font-weight:700; }
 .card-actions { display:flex; gap:8px; margin-top:14px; }
 .card-actions button { border:1px solid var(--border); background:white; border-radius:7px; padding:6px 9px; }
 .focus-layout { display:grid; grid-template-columns:1fr 1fr; gap:20px; }

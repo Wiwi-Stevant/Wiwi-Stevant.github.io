@@ -58,7 +58,10 @@ onValue(stateRef, snapshot=>{
 });
 
 function normalizeLoadedState(stored) {
-  const loaded={...defaultState,...stored,exams:stored.exams?.length?stored.exams:defaultState.exams};
+  const loaded={...defaultState,...stored,exams:(stored.exams?.length?stored.exams:defaultState.exams).map(exam=>({
+    ...exam,
+    todos:Array.isArray(exam.todos)?exam.todos:[]
+  }))};
   loaded.exams.forEach(exam=>{
     if(exam.id==='e7' || exam.name==='Gestion de projet 2') exam.name='Gestion de données 2';
   });
@@ -356,13 +359,54 @@ function deleteRevision(index) {
 function renderCourses() {
   document.getElementById('course-grid').innerHTML=state.exams.slice().sort((a,b)=>a.date.localeCompare(b.date)).map(e=>{
     const pct=Math.min(100,Math.round((e.completedMinutes||0)/e.workMinutes*100));
+    const todos=Array.isArray(e.todos)?e.todos:[];
+    const doneCount=todos.filter(todo=>todo.done).length;
     return `<article class="course-card"><h3>${escapeHtml(e.name)}</h3><div class="course-meta">${formatDate(e.date,{day:'numeric',month:'long',year:'numeric'})} · ${escapeHtml(e.type)}</div>
       <div class="difficulty">${difficultyStars(e.difficulty)} <span title="Difficulté">${e.difficulty}/5</span></div>
       <div class="progress"><div style="width:${pct}%"></div></div><div class="course-meta">${pct}% · ${minutesLabel(Math.max(0,e.workMinutes-e.completedMinutes))} restant(s)</div>
+      <div class="course-todo">
+        <div class="course-todo-head"><h4>À étudier</h4><span>${doneCount}/${todos.length}</span></div>
+        <div class="todo-list">
+          ${todos.map(todo=>`
+            <div class="todo-item ${todo.done?'done':''}">
+              <label><input type="checkbox" data-todo-toggle="${escapeAttr(e.id)}" data-todo-id="${escapeAttr(todo.id)}" ${todo.done?'checked':''}><span>${escapeHtml(todo.text)}</span></label>
+              <button type="button" class="todo-delete" data-todo-delete="${escapeAttr(e.id)}" data-todo-id="${escapeAttr(todo.id)}" title="Supprimer">×</button>
+            </div>`).join('') || '<p class="todo-empty">Ajoute les matières ou chapitres à étudier.</p>'}
+        </div>
+        <form class="todo-add" data-todo-add="${escapeAttr(e.id)}">
+          <input name="todo" required maxlength="120" placeholder="Ex. Chapitre 3 — protocoles">
+          <button type="submit" aria-label="Ajouter">Ajouter</button>
+        </form>
+      </div>
       <div class="card-actions"><button data-edit="${e.id}">Modifier</button><button data-reset="${e.id}">Remise à zéro</button></div></article>`;
   }).join('');
   document.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>editExam(b.dataset.edit));
   document.querySelectorAll('[data-reset]').forEach(b=>b.onclick=()=>{const e=state.exams.find(x=>x.id===b.dataset.reset);e.completedMinutes=0;saveState();renderCourses();renderDashboard();});
+  document.querySelectorAll('[data-todo-toggle]').forEach(input=>input.onchange=()=>{
+    const exam=state.exams.find(item=>item.id===input.dataset.todoToggle);
+    const todo=exam?.todos?.find(item=>item.id===input.dataset.todoId);
+    if(!todo)return;
+    todo.done=input.checked;
+    saveState();
+    renderCourses();
+  });
+  document.querySelectorAll('[data-todo-delete]').forEach(button=>button.onclick=()=>{
+    const exam=state.exams.find(item=>item.id===button.dataset.todoDelete);
+    if(!exam)return;
+    exam.todos=exam.todos.filter(todo=>todo.id!==button.dataset.todoId);
+    saveState();
+    renderCourses();
+  });
+  document.querySelectorAll('[data-todo-add]').forEach(form=>form.onsubmit=e=>{
+    e.preventDefault();
+    const text=new FormData(form).get('todo')?.trim();
+    const exam=state.exams.find(item=>item.id===form.dataset.todoAdd);
+    if(!text || !exam)return;
+    exam.todos ||= [];
+    exam.todos.push({id:uid('todo'),text,done:false});
+    saveState();
+    renderCourses();
+  });
 }
 document.getElementById('add-exam').onclick=()=>editExam();
 function editExam(id) {
